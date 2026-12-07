@@ -4,7 +4,6 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import WebSocket from "ws";
-import { v4 as uuidv4 } from "uuid";
 import { readFile } from "fs/promises";
 
 // Define TypeScript interfaces for Figma responses
@@ -2657,208 +2656,11 @@ type FigmaCommand =
   | "set_image_fill"
   | "rename_node"
   | "create_section"
-  | "set_parent";
-
-type CommandParams = {
-  get_document_info: Record<string, never>;
-  get_selection: Record<string, never>;
-  get_node_info: { nodeId: string };
-  get_nodes_info: { nodeIds: string[] };
-  create_rectangle: {
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-    name?: string;
-    parentId?: string;
-  };
-  create_frame: {
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-    name?: string;
-    parentId?: string;
-    fillColor?: { r: number; g: number; b: number; a?: number };
-    strokeColor?: { r: number; g: number; b: number; a?: number };
-    strokeWeight?: number;
-  };
-  create_text: {
-    x: number;
-    y: number;
-    text: string;
-    fontSize?: number;
-    fontWeight?: number;
-    fontColor?: { r: number; g: number; b: number; a?: number };
-    name?: string;
-    parentId?: string;
-  };
-  set_fill_color: {
-    nodeId: string;
-    r: number;
-    g: number;
-    b: number;
-    a?: number;
-  };
-  set_stroke_color: {
-    nodeId: string;
-    r: number;
-    g: number;
-    b: number;
-    a?: number;
-    weight?: number;
-  };
-  move_node: {
-    nodeId: string;
-    x: number;
-    y: number;
-  };
-  resize_node: {
-    nodeId: string;
-    width: number;
-    height: number;
-  };
-  delete_node: {
-    nodeId: string;
-  };
-  delete_multiple_nodes: {
-    nodeIds: string[];
-  };
-  get_styles: Record<string, never>;
-  get_local_components: Record<string, never>;
-  get_team_components: Record<string, never>;
-  create_component_instance: {
-    componentKey: string;
-    x: number;
-    y: number;
-  };
-  get_instance_overrides: {
-    instanceNodeId: string | null;
-  };
-  set_instance_overrides: {
-    targetNodeIds: string[];
-    sourceInstanceId: string;
-  };
-  export_node_as_image: {
-    nodeId: string;
-    format?: "PNG" | "JPG" | "SVG" | "PDF";
-    scale?: number;
-  };
-  execute_code: {
-    code: string;
-  };
-  join: {
-    channel: string;
-  };
-  set_corner_radius: {
-    nodeId: string;
-    radius: number;
-    corners?: boolean[];
-  };
-  clone_node: {
-    nodeId: string;
-    x?: number;
-    y?: number;
-  };
-  set_text_content: {
-    nodeId: string;
-    text: string;
-  };
-  scan_text_nodes: {
-    nodeId: string;
-    useChunking: boolean;
-    chunkSize: number;
-  };
-  set_multiple_text_contents: {
-    nodeId: string;
-    text: Array<{ nodeId: string; text: string }>;
-  };
-  get_annotations: {
-    nodeId?: string;
-    includeCategories?: boolean;
-  };
-  set_annotation: {
-    nodeId: string;
-    annotationId?: string;
-    labelMarkdown: string;
-    categoryId?: string;
-    properties?: Array<{ type: string }>;
-  };
-  set_multiple_annotations: SetMultipleAnnotationsParams;
-  scan_nodes_by_types: {
-    nodeId: string;
-    types: Array<string>;
-  };
-  get_reactions: { nodeIds: string[] };
-  set_default_connector: {
-    connectorId?: string | undefined;
-  };
-  create_connections: {
-    connections: Array<{
-      startNodeId: string;
-      endNodeId: string;
-      text?: string;
-    }>;
-  };
-  set_focus: {
-    nodeId: string;
-  };
-  set_selections: {
-    nodeIds: string[];
-  };
-  set_image_fill: {
-    nodeId: string;
-    imageBase64: string;
-    scaleMode?: "FILL" | "FIT" | "CROP" | "TILE";
-  };
-  rename_node: {
-    nodeId: string;
-    name: string;
-  };
-  create_section: {
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-    name?: string;
-  };
-  set_parent: {
-    nodeId: string;
-    parentId: string;
-    x?: number;
-    y?: number;
-    index?: number;
-  };
-
-};
+  | "set_parent"
+  | "execute_code";
 
 
-// Helper function to process Figma node responses
-function processFigmaNodeResponse(result: unknown): any {
-  if (!result || typeof result !== "object") {
-    return result;
-  }
 
-  // Check if this looks like a node response
-  const resultObj = result as Record<string, unknown>;
-  if ("id" in resultObj && typeof resultObj.id === "string") {
-    // It appears to be a node response, log the details
-    console.info(
-      `Processed Figma node: ${resultObj.name || "Unknown"} (ID: ${resultObj.id
-      })`
-    );
-
-    if ("x" in resultObj && "y" in resultObj) {
-      console.debug(`Node position: (${resultObj.x}, ${resultObj.y})`);
-    }
-
-    if ("width" in resultObj && "height" in resultObj) {
-      console.debug(`Node dimensions: ${resultObj.width}×${resultObj.height}`);
-    }
-  }
-
-  return result;
-}
 
 // Update the connectToFigma function
 function connectToFigma(port: number = 3055) {
@@ -3020,7 +2822,7 @@ function sendCommandToFigma(
       return;
     }
 
-    const id = uuidv4();
+    const id = crypto.randomUUID();
     const request = {
       id,
       type: command === "join" ? "join" : "message",
@@ -3281,6 +3083,67 @@ server.tool(
               }`,
           },
         ],
+      };
+    }
+  }
+);
+
+// Execute Code Tool
+const EXECUTE_CODE_TIMEOUT_MS = 120000;
+
+server.tool(
+  "execute_code",
+  "Execute arbitrary Figma Plugin API JavaScript inside the plugin. The code runs as the body of an async function with access to the `figma` global, so `await` and `return` work at the top level. The return value is sent back as JSON (Figma nodes are not serializable — return plain data like ids and names). Use for complex or batched operations (e.g. building a whole screen in one call) not covered by other tools. Times out after 120 seconds.",
+  {
+    code: z
+      .string()
+      .min(1)
+      .describe(
+        "JavaScript code to execute. Has access to the 'figma' global. Supports top-level await and return. Return only JSON-serializable data."
+      ),
+  },
+  async ({ code }: any) => {
+    try {
+      const result = (await sendCommandToFigma(
+        "execute_code",
+        { code },
+        EXECUTE_CODE_TIMEOUT_MS
+      )) as {
+        success: boolean;
+        result?: string;
+        error?: { type: string; message: string; stack?: string };
+      };
+
+      if (!result.success) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Execution failed:\n${result.error.type}: ${result.error.message}\n\nStack:\n${result.error.stack ?? "(no stack)"}`,
+            },
+          ],
+          isError: true,
+        };
+      }
+
+      let text = result.result ?? "null";
+      try {
+        text = JSON.stringify(JSON.parse(result.result), null, 2);
+      } catch {
+        // Leave as-is if not valid JSON
+      }
+      return {
+        content: [{ type: "text", text }],
+      };
+    } catch (error) {
+      return {
+        content: [
+          {
+            type: "text",
+            text: `Error executing code: ${error instanceof Error ? error.message : String(error)}`,
+          },
+        ],
+        isError: true,
       };
     }
   }

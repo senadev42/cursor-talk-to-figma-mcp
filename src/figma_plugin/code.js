@@ -1,11 +1,5 @@
-// This is the main code file for the Cursor MCP Figma plugin
+// This is the main code file for the Talk to Figma MCP plugin
 // It handles Figma API commands
-
-// Plugin state
-const state = {
-  serverPort: 3055, // Default port
-};
-
 
 // Helper function for progress updates
 async function sendProgressUpdate(
@@ -55,37 +49,13 @@ async function sendProgressUpdate(
 }
 
 // Show UI
-figma.showUI(__html__, { width: 350, height: 600 });
-
-// Initialize anonymous analytics client_id (persisted via clientStorage)
-(async () => {
-  try {
-    let clientId = await figma.clientStorage.getAsync("analyticsClientId");
-    if (!clientId) {
-      clientId =
-        Date.now().toString(36) +
-        "-" +
-        Math.random().toString(36).slice(2, 10) +
-        Math.random().toString(36).slice(2, 10);
-      await figma.clientStorage.setAsync("analyticsClientId", clientId);
-    }
-    figma.ui.postMessage({ type: "analytics-client-id", clientId });
-  } catch (e) {
-    console.error("analytics init failed:", e);
-  }
-})();
+figma.showUI(__html__, { width: 440, height: 640 });
 
 // Plugin commands from UI
 figma.ui.onmessage = async (msg) => {
   switch (msg.type) {
-    case "update-settings":
-      updateSettings(msg);
-      break;
     case "notify":
       figma.notify(msg.message);
-      break;
-    case "close-plugin":
-      figma.closePlugin();
       break;
     case "execute-command":
       // Execute commands received from UI (which gets them from WebSocket)
@@ -111,17 +81,6 @@ figma.ui.onmessage = async (msg) => {
 figma.on("run", ({ command }) => {
   figma.ui.postMessage({ type: "auto-connect" });
 });
-
-// Update plugin settings
-function updateSettings(settings) {
-  if (settings.serverPort) {
-    state.serverPort = settings.serverPort;
-  }
-
-  figma.clientStorage.setAsync("settings", {
-    serverPort: state.serverPort,
-  });
-}
 
 // Handle commands from UI
 async function handleCommand(command, params) {
@@ -262,12 +221,55 @@ async function handleCommand(command, params) {
       return await createSection(params);
     case "set_parent":
       return await setParent(params);
+    case "execute_code":
+      return await executeCode(params);
     default:
       throw new Error(`Unknown command: ${command}`);
   }
 }
 
 // Command implementations
+
+// Serialize an arbitrary return value to a JSON string. Handles undefined,
+// circular references, and values JSON can't represent natively.
+function safeStringify(value) {
+  const seen = new WeakSet();
+  const json = JSON.stringify(value, function (key, val) {
+    if (typeof val === "bigint") return val.toString();
+    if (typeof val === "function") return undefined;
+    if (val instanceof Uint8Array) return Array.from(val);
+    if (val !== null && typeof val === "object") {
+      if (seen.has(val)) return "[Circular]";
+      seen.add(val);
+    }
+    return val;
+  });
+  return json === undefined ? "null" : json;
+}
+
+async function executeCode(params) {
+  const { code } = params || {};
+  if (!code || typeof code !== "string") {
+    throw new Error("Missing or invalid code parameter");
+  }
+
+  try {
+    // Run the code as the body of an async function so top-level await/return work
+    const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+    const fn = new AsyncFunction("figma", code);
+    const result = await fn(figma);
+    return { success: true, result: safeStringify(result) };
+  } catch (error) {
+    return {
+      success: false,
+      error: {
+        type: (error && error.constructor && error.constructor.name) || "Error",
+        message: error && error.message ? error.message : String(error),
+        stack: error && error.stack ? error.stack : undefined,
+      },
+    };
+  }
+}
 
 async function getDocumentInfo() {
   await figma.currentPage.loadAsync();
@@ -1707,28 +1709,6 @@ async function setTextContent(params) {
     throw new Error(`Error setting text content: ${error.message}`);
   }
 }
-
-// Initialize settings on load
-(async function initializePlugin() {
-  try {
-    const savedSettings = await figma.clientStorage.getAsync("settings");
-    if (savedSettings) {
-      if (savedSettings.serverPort) {
-        state.serverPort = savedSettings.serverPort;
-      }
-    }
-
-    // Send initial settings to UI
-    figma.ui.postMessage({
-      type: "init-settings",
-      settings: {
-        serverPort: state.serverPort,
-      },
-    });
-  } catch (error) {
-    console.error("Error loading settings:", error);
-  }
-})();
 
 function uniqBy(arr, predicate) {
   const cb = typeof predicate === "function" ? predicate : (o) => o[predicate];

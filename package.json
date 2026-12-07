@@ -1,35 +1,19 @@
 {
-  "name": "cursor-talk-to-figma-mcp",
-  "description": "Cursor Talk to Figma MCP",
-  "version": "0.3.5",
-  "module": "dist/server.js",
-  "main": "dist/server.js",
-  "bin": {
-    "cursor-talk-to-figma-mcp": "dist/server.js"
-  },
-  "files": [
-    "dist",
-    "README.md"
-  ],
+  "name": "talk-to-figma-mcp",
+  "description": "Talk to Figma MCP",
+  "private": true,
   "type": "module",
   "scripts": {
-    "start": "bun run dist/server.js",
-    "socket": "bun run src/socket.ts",
-    "setup": "./scripts/setup.sh",
-    "build": "tsup",
-    "build:watch": "tsup --watch",
-    "dev": "bun run build:watch",
-    "pub:release": "bun run build && npm publish"
+    "start": "bun src/talk_to_figma_mcp/server.ts",
+    "socket": "bun src/socket.ts",
+    "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
     "@types/bun": "latest",
-    "bun-types": "^1.2.5",
-    "tsup": "^8.4.0",
     "typescript": "^5.0.0"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.13.1",
-    "uuid": "latest",
     "ws": "latest",
     "zod": "3.22.4"
   }
