@@ -42,11 +42,15 @@ function handleConnection(ws: ServerWebSocket<any>) {
   };
 }
 
+// Folder served at GET /data/<name>. Override with FIGMA_DATA_DIR.
+const DATA_DIR = process.env.FIGMA_DATA_DIR ?? `${import.meta.dir}/../data`;
+const CORS = { "Access-Control-Allow-Origin": "*" };
+
 const server = Bun.serve({
   port: 3055,
   // uncomment this to allow connections in windows wsl
-  // hostname: "0.0.0.0",
-  fetch(req: Request, server: Server) {
+  hostname: "0.0.0.0",
+  async fetch(req: Request, server: Server) {
     // Handle CORS preflight
     if (req.method === "OPTIONS") {
       return new Response(null, {
@@ -55,6 +59,23 @@ const server = Bun.serve({
           "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
           "Access-Control-Allow-Headers": "Content-Type, Authorization",
         },
+      });
+    }
+
+    // Serve files the plugin can fetch: GET /data/<name> reads DATA_DIR/<name>.
+    // Lets a build script hand large JSON to execute_code without it passing through Claude's context.
+    const url = new URL(req.url);
+    if (req.method === "GET" && url.pathname.startsWith("/data/")) {
+      const name = decodeURIComponent(url.pathname.slice("/data/".length));
+      if (!/^[\w.-]+$/.test(name) || name.startsWith(".")) {
+        return new Response("Bad name", { status: 400, headers: CORS });
+      }
+      const file = Bun.file(`${DATA_DIR}/${name}`);
+      if (!(await file.exists())) {
+        return new Response("Not found", { status: 404, headers: CORS });
+      }
+      return new Response(file, {
+        headers: { ...CORS, "Cache-Control": "no-store" },
       });
     }
 

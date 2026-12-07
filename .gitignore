@@ -1,3 +1,6 @@
 node_modules/
 .env
 docs/
+data/
+sync-plugin.sh
+FIGMA_WORKFLOW.md
