@@ -2,11 +2,17 @@
 
 A local bridge that lets Claude Code read and write Figma files through the Plugin API, with no per-call limits.
 
+<img width="542" height="842" alt="image" src="https://github.com/user-attachments/assets/2b1928f2-b5f5-4adc-a5e5-699a78df3546" />
+
+Added modification to see logs from Figma's side on what calls claude is making cause the previous version was kind of bare on that.
+
 **This is a personal tool.** I built it for my own workflow and I'm sharing it as-is. Fork it, gut it, and bend it to your own setup. I'm not running it as a project: there's no roadmap and no promise I'll answer issues or merge PRs.
 
 ## Why it exists
 
-Figma's official MCP server meters tool calls. On a Starter plan or a View/Collab seat, that's a handful of calls a month, and writing to the canvas counts. One real design session uses it all up.
+Figma's official MCP server meters tool calls :/
+
+On a Starter plan or a View/Collab seat, that's a handful of calls a month, and writing to the canvas counts. One real design session uses it all up.
 
 Anything that edits a Figma file goes through the Plugin API anyway. This fork runs that API inside a plugin on your own machine and lets Claude send it code, so Figma's servers never meter anything.
 
