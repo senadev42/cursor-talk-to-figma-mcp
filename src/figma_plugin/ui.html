@@ -1,0 +1,1070 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Talk to Figma MCP</title>
+    <style>
+      :root {
+        --bg: #1a1a1a;
+        --panel: #222222;
+        --panel-2: #2a2a2a;
+        --border: #363636;
+        --text: #e0e0e0;
+        --muted: #8a8a8a;
+        --accent: #18a0fb;
+        --ok: #4ade80;
+        --err: #ff7b7b;
+        --warn: #fbbf24;
+        --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono",
+          monospace;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        height: 100%;
+      }
+
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+          Helvetica, Arial, sans-serif;
+        font-size: 12px;
+        margin: 0;
+        color: var(--text);
+        background: var(--bg);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+
+      button {
+        background: var(--accent);
+        border: none;
+        color: white;
+        padding: 5px 10px;
+        border-radius: 5px;
+        cursor: pointer;
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      button:hover {
+        filter: brightness(1.1);
+      }
+      button.secondary {
+        background: #3a3a3a;
+        color: var(--text);
+      }
+      button.ghost {
+        background: transparent;
+        color: var(--muted);
+        padding: 3px 6px;
+      }
+      button.ghost:hover {
+        color: var(--text);
+        background: #333;
+      }
+
+      input[type="number"],
+      input[type="text"] {
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        padding: 4px 6px;
+        font-size: 12px;
+        background: var(--panel-2);
+        color: var(--text);
+      }
+
+      code {
+        font-family: var(--mono);
+        background: #2f2f2f;
+        padding: 1px 4px;
+        border-radius: 3px;
+      }
+
+      /* ---------- Connection bar ---------- */
+      .conn {
+        padding: 10px 12px;
+        background: var(--panel);
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .conn-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: var(--err);
+        flex: none;
+      }
+      .dot.connected {
+        background: var(--ok);
+        box-shadow: 0 0 6px var(--ok);
+      }
+      .dot.connecting {
+        background: var(--warn);
+      }
+      .conn-text {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      #port {
+        width: 64px;
+      }
+      .channel {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 11px;
+        color: var(--muted);
+      }
+      .channel code {
+        color: var(--text);
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .hint {
+        font-size: 11px;
+        color: var(--muted);
+      }
+
+      /* ---------- Tabs ---------- */
+      .tabs {
+        display: flex;
+        border-bottom: 1px solid var(--border);
+        background: var(--panel);
+        padding: 0 8px;
+      }
+      .tab {
+        padding: 7px 10px;
+        cursor: pointer;
+        color: var(--muted);
+        border-bottom: 2px solid transparent;
+      }
+      .tab.active {
+        color: var(--accent);
+        border-bottom-color: var(--accent);
+      }
+      .tab-content {
+        display: none;
+        flex: 1;
+        min-height: 0;
+      }
+      .tab-content.active {
+        display: flex;
+        flex-direction: column;
+      }
+
+      /* ---------- Stats + toolbar ---------- */
+      .stats {
+        display: flex;
+        gap: 12px;
+        padding: 6px 12px;
+        font-family: var(--mono);
+        font-size: 11px;
+        color: var(--muted);
+        border-bottom: 1px solid var(--border);
+      }
+      .stats b {
+        color: var(--text);
+        font-weight: 600;
+      }
+      .stats .err b {
+        color: var(--err);
+      }
+      .stats .pend b {
+        color: var(--warn);
+      }
+      .toolbar {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 8px;
+        border-bottom: 1px solid var(--border);
+      }
+      .toolbar input[type="text"] {
+        flex: 1;
+        min-width: 0;
+      }
+      .toolbar label {
+        display: flex;
+        align-items: center;
+        gap: 3px;
+        color: var(--muted);
+        cursor: pointer;
+        white-space: nowrap;
+      }
+
+      /* ---------- Terminal ---------- */
+      .term {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        background: #121212;
+        font-family: var(--mono);
+        font-size: 11px;
+        line-height: 1.5;
+        padding: 4px 0;
+      }
+      .term:empty::before {
+        content: "Waiting for requests…";
+        display: block;
+        color: var(--muted);
+        padding: 8px 10px;
+      }
+      .line {
+        padding: 1px 10px;
+        white-space: nowrap;
+        display: flex;
+        gap: 8px;
+        align-items: baseline;
+      }
+      .line .ts {
+        color: #5c5c5c;
+        flex: none;
+      }
+      .line.sys {
+        color: var(--muted);
+        white-space: normal;
+        word-break: break-word;
+      }
+      .line.sys.bad {
+        color: var(--err);
+      }
+      .line.sys.good {
+        color: var(--ok);
+      }
+
+      .req {
+        border-left: 2px solid transparent;
+      }
+      .req > .line {
+        cursor: pointer;
+      }
+      .req > .line:hover {
+        background: #1d1d1d;
+      }
+      .req.pending {
+        border-left-color: var(--warn);
+      }
+      .req.ok {
+        border-left-color: #2e6b45;
+      }
+      .req.error {
+        border-left-color: var(--err);
+        background: #1f1414;
+      }
+      .req .arrow {
+        color: var(--muted);
+        flex: none;
+        width: 8px;
+      }
+      .req .cmd {
+        color: #9cdcfe;
+        flex: none;
+      }
+      .req .summary {
+        color: var(--muted);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        flex: 1;
+        min-width: 0;
+      }
+      .req .status {
+        flex: none;
+        text-align: right;
+      }
+      .req.pending .status {
+        color: var(--warn);
+      }
+      .req.ok .status {
+        color: var(--ok);
+      }
+      .req.error .status {
+        color: var(--err);
+      }
+      .req .bar {
+        height: 2px;
+        margin: 0 10px 2px 10px;
+        background: #2a2a2a;
+        display: none;
+      }
+      .req.pending.has-progress .bar {
+        display: block;
+      }
+      .req .bar > div {
+        height: 100%;
+        width: 0%;
+        background: var(--accent);
+        transition: width 0.2s;
+      }
+      .req .details {
+        display: none;
+        padding: 4px 10px 8px 26px;
+      }
+      .req.open .details {
+        display: block;
+      }
+      .req.open .arrow {
+        transform: rotate(90deg);
+      }
+      .details .label {
+        color: var(--muted);
+        margin-top: 6px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .details pre {
+        margin: 2px 0 0 0;
+        padding: 6px 8px;
+        background: #1b1b1b;
+        border: 1px solid #2a2a2a;
+        border-radius: 4px;
+        white-space: pre-wrap;
+        word-break: break-all;
+        max-height: 220px;
+        overflow: auto;
+        font-family: var(--mono);
+        font-size: 11px;
+      }
+      .details pre.err {
+        color: var(--err);
+      }
+      .details .progress-log {
+        color: var(--muted);
+      }
+
+      /* ---------- About ---------- */
+      .about {
+        padding: 12px 14px;
+        overflow-y: auto;
+        font-size: 12px;
+        line-height: 1.5;
+      }
+      .about h2 {
+        font-size: 13px;
+        margin: 14px 0 6px 0;
+      }
+      .about h2:first-child {
+        margin-top: 0;
+      }
+      .about ol {
+        padding-left: 18px;
+        margin: 0;
+      }
+    </style>
+  </head>
+
+  <body>
+    <div class="conn">
+      <div class="conn-row">
+        <div id="status-dot" class="dot"></div>
+        <div id="status-text" class="conn-text">Not connected</div>
+        <input type="number" id="port" value="3055" min="1024" max="65535" title="WebSocket relay port" />
+        <button id="btn-connect">Connect</button>
+      </div>
+      <div id="channel-row" class="channel" style="display: none">
+        Channel
+        <code id="channel-name" title="Click to copy"></code>
+        <button id="btn-copy-join" class="ghost" title="Copy a prompt for Claude">copy join prompt</button>
+      </div>
+      <div id="relay-hint" class="hint">
+        Start the relay with <code>bun socket</code> in the repo, then connect.
+      </div>
+    </div>
+
+    <div class="tabs">
+      <div id="tab-log" class="tab active">Log</div>
+      <div id="tab-about" class="tab">About</div>
+    </div>
+
+    <div id="content-log" class="tab-content active">
+      <div class="stats">
+        <span>req <b id="stat-total">0</b></span>
+        <span>ok <b id="stat-ok">0</b></span>
+        <span class="err">err <b id="stat-err">0</b></span>
+        <span class="pend">pending <b id="stat-pending">0</b></span>
+        <span>avg <b id="stat-avg">–</b></span>
+      </div>
+      <div class="toolbar">
+        <input type="text" id="filter" placeholder="Filter by command or text…" />
+        <label><input type="checkbox" id="errors-only" /> errors</label>
+        <label><input type="checkbox" id="show-system" checked /> system</label>
+        <button id="btn-clear" class="ghost">Clear</button>
+      </div>
+      <div id="term" class="term"></div>
+    </div>
+
+    <div id="content-about" class="tab-content">
+      <div class="about">
+        <h2>How to use</h2>
+        <ol>
+          <li>Run <code>bun socket</code> in the repo to start the relay (port 3055).</li>
+          <li>Click <b>Connect</b>. The plugin joins a random channel.</li>
+          <li>Ask Claude Code to <code>join_channel</code> with that channel name.</li>
+          <li>Each request Claude sends appears in the <b>Log</b> tab. Click a row to see its params, progress and result.</li>
+        </ol>
+        <h2>Log legend</h2>
+        <ol style="list-style: none; padding-left: 0">
+          <li><span style="color: var(--warn)">●</span> pending, with a progress bar for chunked operations</li>
+          <li><span style="color: var(--ok)">✓</span> succeeded, with duration</li>
+          <li><span style="color: var(--err)">✗</span> failed, including <code>execute_code</code> runs that threw</li>
+        </ol>
+      </div>
+    </div>
+
+    <script>
+      // WebSocket connection state
+      const state = {
+        connected: false,
+        socket: null,
+        serverPort: 3055,
+        channel: null,
+      };
+
+
+      // =====================================================================
+      // Request log ("terminal")
+      // =====================================================================
+      const MAX_ENTRIES = 500;
+      const PREVIEW_LIMIT = 6000;
+
+      const term = document.getElementById("term");
+      const filterInput = document.getElementById("filter");
+      const errorsOnly = document.getElementById("errors-only");
+      const showSystem = document.getElementById("show-system");
+
+      const logState = {
+        requests: new Map(), // id -> entry
+        stats: { total: 0, ok: 0, err: 0, totalMs: 0 },
+      };
+
+      function ts(time) {
+        const d = new Date(time || Date.now());
+        const p = (n, w = 2) => String(n).padStart(w, "0");
+        return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
+      }
+
+      function el(tag, className, text) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined) node.textContent = text;
+        return node;
+      }
+
+      function formatMs(ms) {
+        if (ms < 1000) return `${ms}ms`;
+        if (ms < 60000) return `${(ms / 1000).toFixed(ms < 10000 ? 2 : 1)}s`;
+        return `${Math.floor(ms / 60000)}m${Math.round((ms % 60000) / 1000)}s`;
+      }
+
+      function formatBytes(n) {
+        if (n < 1024) return `${n} B`;
+        if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+        return `${(n / 1024 / 1024).toFixed(1)} MB`;
+      }
+
+      function stringify(value) {
+        if (value === undefined) return "undefined";
+        if (typeof value === "string") return value;
+        try {
+          return JSON.stringify(value, null, 2);
+        } catch (e) {
+          return String(value);
+        }
+      }
+
+      function truncate(text) {
+        if (text.length <= PREVIEW_LIMIT) return text;
+        return (
+          text.slice(0, PREVIEW_LIMIT) +
+          `\n… (${formatBytes(text.length - PREVIEW_LIMIT)} more truncated)`
+        );
+      }
+
+      // One-line summary of a command's params for the collapsed row
+      function summarizeParams(command, params) {
+        if (!params) return "";
+        if (command === "execute_code" && typeof params.code === "string") {
+          const firstLine = params.code.trim().split("\n")[0];
+          const lines = params.code.split("\n").length;
+          return `${firstLine}${lines > 1 ? `  (+${lines - 1} lines)` : ""}`;
+        }
+        const parts = [];
+        for (const [key, value] of Object.entries(params)) {
+          if (key === "commandId" || value === undefined) continue;
+          let v;
+          if (typeof value === "string") {
+            v = value.length > 40 ? JSON.stringify(value.slice(0, 40) + "…") : JSON.stringify(value);
+          } else if (Array.isArray(value)) {
+            v = `[${value.length}]`;
+          } else if (value && typeof value === "object") {
+            v = "{…}";
+          } else {
+            v = String(value);
+          }
+          parts.push(`${key}=${v}`);
+        }
+        return parts.join(" ");
+      }
+
+      function isNearBottom() {
+        return term.scrollHeight - term.scrollTop - term.clientHeight < 40;
+      }
+
+      function appendNode(node) {
+        const stick = isNearBottom();
+        term.appendChild(node);
+        while (term.children.length > MAX_ENTRIES) {
+          const first = term.firstChild;
+          if (first.dataset.id) logState.requests.delete(first.dataset.id);
+          term.removeChild(first);
+        }
+        applyFilter(node);
+        if (stick) term.scrollTop = term.scrollHeight;
+      }
+
+      // System line: connection events, errors, etc. kind = "good" | "bad" | ""
+      function logSystem(text, kind) {
+        const line = el("div", `line sys ${kind || ""}`);
+        line.dataset.kind = "system";
+        line.appendChild(el("span", "ts", ts()));
+        line.appendChild(el("span", "", text));
+        appendNode(line);
+      }
+
+      function logRequestStart(id, command, params) {
+        const entry = {
+          id,
+          command,
+          params,
+          startedAt: Date.now(),
+          status: "pending",
+          progress: [],
+        };
+
+        const root = el("div", "req pending");
+        root.dataset.id = id;
+        root.dataset.kind = "request";
+
+        const line = el("div", "line");
+        line.appendChild(el("span", "ts", ts(entry.startedAt)));
+        line.appendChild(el("span", "arrow", "›"));
+        line.appendChild(el("span", "cmd", command));
+        const summary = el("span", "summary", summarizeParams(command, params));
+        line.appendChild(summary);
+        const status = el("span", "status", "●");
+        line.appendChild(status);
+        line.addEventListener("click", () => root.classList.toggle("open"));
+        root.appendChild(line);
+
+        const bar = el("div", "bar");
+        const barFill = el("div");
+        bar.appendChild(barFill);
+        root.appendChild(bar);
+
+        const details = el("div", "details");
+        const idLabel = el("div", "label", `id ${id}`);
+        details.appendChild(idLabel);
+
+        const paramsCopy = Object.assign({}, params);
+        delete paramsCopy.commandId;
+        if (command === "execute_code" && typeof paramsCopy.code === "string") {
+          details.appendChild(labelWithCopy("code", () => paramsCopy.code));
+          details.appendChild(el("pre", "", truncate(paramsCopy.code)));
+        } else if (Object.keys(paramsCopy).length) {
+          const text = stringify(paramsCopy);
+          details.appendChild(labelWithCopy("params", () => text));
+          details.appendChild(el("pre", "", truncate(text)));
+        }
+
+        const progressLog = el("div", "progress-log");
+        details.appendChild(progressLog);
+        const resultBox = el("div");
+        details.appendChild(resultBox);
+        root.appendChild(details);
+
+        entry.dom = { root, status, barFill, progressLog, resultBox, summary };
+        entry.timer = setInterval(() => {
+          status.textContent = `● ${formatMs(Date.now() - entry.startedAt)}`;
+        }, 250);
+
+        logState.requests.set(id, entry);
+        logState.stats.total++;
+        updateStats();
+        appendNode(root);
+      }
+
+      function labelWithCopy(text, getValue) {
+        const label = el("div", "label", text);
+        const btn = el("button", "ghost", "copy");
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          copyText(getValue());
+          btn.textContent = "copied";
+          setTimeout(() => (btn.textContent = "copy"), 1200);
+        });
+        label.appendChild(btn);
+        return label;
+      }
+
+      function logRequestProgress(id, data) {
+        const entry = logState.requests.get(id);
+        if (!entry || entry.status !== "pending") return;
+        const pct = Math.max(0, Math.min(100, Number(data.progress) || 0));
+        entry.dom.root.classList.add("has-progress");
+        entry.dom.barFill.style.width = `${pct}%`;
+        if (data.message) {
+          const last = entry.progress[entry.progress.length - 1];
+          if (last !== data.message) {
+            entry.progress.push(data.message);
+            entry.dom.progressLog.appendChild(
+              el("div", "", `${ts(data.timestamp)}  ${pct}%  ${data.message}`)
+            );
+          }
+          entry.dom.summary.textContent = `${pct}% · ${data.message}`;
+        }
+      }
+
+      function logRequestEnd(id, ok, payload) {
+        const entry = logState.requests.get(id);
+        if (!entry) return;
+        clearInterval(entry.timer);
+        const ms = Date.now() - entry.startedAt;
+
+        // execute_code reports user-code failures as a normal result: { result, logs, error? }
+        let failed = !ok;
+        let errorText = ok ? null : String(payload);
+        let resultText = null;
+        let logs = null;
+        if (ok && entry.command === "execute_code" && payload && typeof payload === "object") {
+          logs = Array.isArray(payload.logs) && payload.logs.length ? payload.logs.join("\n") : null;
+          if (payload.error) {
+            failed = true;
+            errorText = `${payload.error.type}: ${payload.error.message}` +
+              (payload.error.stack ? `\n\n${payload.error.stack}` : "");
+          } else {
+            resultText =
+              (payload.truncated ? `// truncated: ${formatBytes(payload.originalLength)} total\n` : "") +
+              (typeof payload.result === "string" && payload.truncated ? payload.result : stringify(payload.result));
+          }
+        }
+        if (ok && !failed && resultText === null) resultText = stringify(payload);
+        if (logs) {
+          entry.dom.resultBox.appendChild(labelWithCopy("logs", () => logs));
+          entry.dom.resultBox.appendChild(el("pre", "", truncate(logs)));
+        }
+
+        entry.status = failed ? "error" : "ok";
+        entry.dom.root.classList.remove("pending");
+        entry.dom.root.classList.add(entry.status);
+
+        const size = resultText ? ` · ${formatBytes(resultText.length)}` : "";
+        entry.dom.status.textContent = `${failed ? "✗" : "✓"} ${formatMs(ms)}${failed ? "" : size}`;
+
+        if (failed) {
+          const firstLine = (errorText || "").split("\n")[0];
+          entry.dom.summary.textContent = firstLine;
+          entry.dom.resultBox.appendChild(labelWithCopy("error", () => errorText));
+          entry.dom.resultBox.appendChild(el("pre", "err", truncate(errorText || "")));
+          logState.stats.err++;
+        } else {
+          entry.dom.summary.textContent = summarizeParams(entry.command, entry.params);
+          entry.dom.resultBox.appendChild(labelWithCopy("result", () => resultText));
+          entry.dom.resultBox.appendChild(el("pre", "", truncate(resultText)));
+          logState.stats.ok++;
+        }
+        logState.stats.totalMs += ms;
+        updateStats();
+        applyFilter(entry.dom.root);
+      }
+
+      function updateStats() {
+        const s = logState.stats;
+        const done = s.ok + s.err;
+        document.getElementById("stat-total").textContent = s.total;
+        document.getElementById("stat-ok").textContent = s.ok;
+        document.getElementById("stat-err").textContent = s.err;
+        document.getElementById("stat-pending").textContent = Math.max(0, s.total - done);
+        document.getElementById("stat-avg").textContent = done ? formatMs(Math.round(s.totalMs / done)) : "–";
+      }
+
+      function applyFilter(node) {
+        const query = filterInput.value.trim().toLowerCase();
+        const isSystem = node.dataset.kind === "system";
+        let visible = true;
+        if (isSystem) {
+          visible = showSystem.checked && !errorsOnly.checked;
+        } else if (errorsOnly.checked && !node.classList.contains("error")) {
+          visible = false;
+        }
+        if (visible && query) {
+          visible = node.textContent.toLowerCase().includes(query);
+        }
+        node.style.display = visible ? "" : "none";
+      }
+
+      function applyFilterAll() {
+        for (const node of term.children) applyFilter(node);
+      }
+
+      filterInput.addEventListener("input", applyFilterAll);
+      errorsOnly.addEventListener("change", applyFilterAll);
+      showSystem.addEventListener("change", applyFilterAll);
+      document.getElementById("btn-clear").addEventListener("click", () => {
+        for (const entry of logState.requests.values()) clearInterval(entry.timer);
+        logState.requests.clear();
+        logState.stats = { total: 0, ok: 0, err: 0, totalMs: 0 };
+        term.innerHTML = "";
+        updateStats();
+      });
+
+      function copyText(text) {
+        // navigator.clipboard is unavailable in the plugin iframe; use a textarea
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand("copy");
+        } catch (e) {
+          console.error("copy failed", e);
+        }
+        document.body.removeChild(ta);
+      }
+
+      // =====================================================================
+      // Connection UI
+      // =====================================================================
+      const portInput = document.getElementById("port");
+      const connectButton = document.getElementById("btn-connect");
+      const statusDot = document.getElementById("status-dot");
+      const statusText = document.getElementById("status-text");
+      const channelRow = document.getElementById("channel-row");
+      const channelNameEl = document.getElementById("channel-name");
+      const relayHint = document.getElementById("relay-hint");
+
+      // phase: "disconnected" | "connecting" | "connected"
+      function setConnectionUI(phase, message) {
+        state.connected = phase === "connected";
+        statusDot.className = `dot ${phase === "disconnected" ? "" : phase}`;
+        statusText.textContent =
+          message ||
+          (phase === "connected"
+            ? `Connected to relay on :${state.serverPort}`
+            : phase === "connecting"
+            ? "Connecting…"
+            : "Not connected");
+        connectButton.textContent = phase === "disconnected" ? "Connect" : "Disconnect";
+        connectButton.className = phase === "disconnected" ? "" : "secondary";
+        portInput.disabled = phase !== "disconnected";
+        channelRow.style.display = phase === "connected" && state.channel ? "" : "none";
+        relayHint.style.display = phase === "disconnected" ? "" : "none";
+        channelNameEl.textContent = state.channel || "";
+      }
+
+      channelNameEl.addEventListener("click", () => {
+        copyText(state.channel || "");
+        logSystem(`Copied channel name "${state.channel}"`);
+      });
+      document.getElementById("btn-copy-join").addEventListener("click", () => {
+        copyText(`Join the Figma channel "${state.channel}" using join_channel.`);
+        logSystem("Copied join prompt to clipboard");
+      });
+
+      // Connect to WebSocket server
+      async function connectToServer(port) {
+        try {
+          if (state.connected && state.socket) {
+            setConnectionUI("connected");
+            return;
+          }
+
+          state.serverPort = port;
+          const wsUrl = `ws://localhost:${port}`;
+          setConnectionUI("connecting");
+          logSystem(`Connecting to ${wsUrl}…`);
+
+          state.socket = new WebSocket(wsUrl);
+
+          state.socket.onopen = () => {
+            // Generate random channel name
+            const channelName = generateChannelName();
+            state.channel = channelName;
+            logSystem(`Socket open, joining channel ${channelName}`);
+
+            state.socket.send(
+              JSON.stringify({
+                type: "join",
+                channel: channelName.trim(),
+              })
+            );
+          };
+
+          state.socket.onmessage = (event) => {
+            try {
+              const data = JSON.parse(event.data);
+              console.log("Received message:", data);
+
+              if (data.type === "system") {
+                // Successfully joined channel
+                if (data.message && data.message.result) {
+                  state.connected = true;
+                  const channelName = data.channel;
+                  setConnectionUI("connected");
+                  logSystem(`Joined channel ${channelName}. Ask Claude to join_channel "${channelName}"`, "good");
+
+                  parent.postMessage(
+                    {
+                      pluginMessage: {
+                        type: "notify",
+                        message: `Talk to Figma: connected on port ${port}, channel ${channelName}`,
+                      },
+                    },
+                    "*"
+                  );
+                } else if (
+                  typeof data.message === "string" &&
+                  !data.message.startsWith("Joined channel:")
+                ) {
+                  // Other relay notices (e.g. someone joined/left the channel)
+                  logSystem(data.message);
+                }
+              } else if (data.type === "error") {
+                console.error("Error:", data.message);
+                logSystem(`Relay error: ${data.message}`, "bad");
+                setConnectionUI("disconnected", `Error: ${data.message}`);
+                state.socket.close();
+              }
+
+              handleSocketMessage(data);
+            } catch (error) {
+              console.error("Error parsing message:", error);
+              logSystem(`Could not parse relay message: ${error.message}`, "bad");
+            }
+          };
+
+          state.socket.onclose = () => {
+            const wasConnected = state.connected;
+            state.connected = false;
+            state.socket = null;
+            failPendingInLog("Socket closed before the command finished");
+            setConnectionUI("disconnected", wasConnected ? "Disconnected" : "Not connected");
+            logSystem("Disconnected from relay", "bad");
+          };
+
+          state.socket.onerror = (error) => {
+            console.error("WebSocket error:", error);
+            setConnectionUI("disconnected", "Connection error");
+            logSystem(`Could not reach ws://localhost:${port}. Is \`bun socket\` running?`, "bad");
+            state.connected = false;
+            state.socket = null;
+          };
+        } catch (error) {
+          console.error("Connection error:", error);
+          setConnectionUI("disconnected", `Connection error: ${error.message || "Unknown error"}`);
+          logSystem(`Connection error: ${error.message || "Unknown error"}`, "bad");
+        }
+      }
+
+      function failPendingInLog(reason) {
+        for (const entry of logState.requests.values()) {
+          if (entry.status === "pending") logRequestEnd(entry.id, false, reason);
+        }
+      }
+
+      // Disconnect from websocket server
+      function disconnectFromServer() {
+        if (state.socket) {
+          state.socket.close();
+          state.socket = null;
+          state.connected = false;
+          setConnectionUI("disconnected", "Disconnected");
+        }
+      }
+
+      // Handle messages from the WebSocket
+      async function handleSocketMessage(payload) {
+        const data = payload.message;
+        if (!data || typeof data !== "object") return;
+
+        // If it's a new command
+        if (data.command) {
+          try {
+            state.activeRequestId = data.id;
+            logRequestStart(data.id, data.command, data.params || {});
+
+            // Send the command to the plugin code
+            parent.postMessage(
+              {
+                pluginMessage: {
+                  type: "execute-command",
+                  id: data.id,
+                  command: data.command,
+                  params: data.params,
+                },
+              },
+              "*"
+            );
+          } catch (error) {
+            // Send error back to WebSocket
+            sendErrorResponse(
+              data.id,
+              error.message || "Error executing command"
+            );
+            logRequestEnd(data.id, false, error.message || "Error executing command");
+          }
+        }
+      }
+
+      // Send success response back to WebSocket
+      function sendSuccessResponse(id, result) {
+        if (!state.connected || !state.socket) {
+          console.error("Cannot send response: socket not connected");
+          logSystem(`Could not send result for ${id}: socket not connected`, "bad");
+          return;
+        }
+
+        state.socket.send(
+          JSON.stringify({
+            id,
+            type: "message",
+            channel: state.channel,
+            message: {
+              id,
+              result,
+            },
+          })
+        );
+      }
+
+      // Send error response back to WebSocket
+      function sendErrorResponse(id, errorMessage) {
+        if (!state.connected || !state.socket) {
+          console.error("Cannot send error response: socket not connected");
+          logSystem(`Could not send error for ${id}: socket not connected`, "bad");
+          return;
+        }
+
+        state.socket.send(
+          JSON.stringify({
+            id,
+            type: "message",
+            channel: state.channel,
+            message: {
+              id,
+              error: errorMessage,
+              result: {},
+            },
+          })
+        );
+      }
+
+      // Helper to generate unique IDs
+      function generateId() {
+        return (
+          Date.now().toString(36) + Math.random().toString(36).substr(2, 5)
+        );
+      }
+
+      function generateChannelName() {
+        const characters = "abcdefghijklmnopqrstuvwxyz0123456789";
+        let result = "";
+        for (let i = 0; i < 8; i++) {
+          result += characters.charAt(
+            Math.floor(Math.random() * characters.length)
+          );
+        }
+        return result;
+      }
+
+      // Tab switching
+      const tabs = document.querySelectorAll(".tab");
+      const tabContents = document.querySelectorAll(".tab-content");
+      tabs.forEach((tab) => {
+        tab.addEventListener("click", () => {
+          tabs.forEach((t) => t.classList.remove("active"));
+          tabContents.forEach((c) => c.classList.remove("active"));
+          tab.classList.add("active");
+          const contentId = "content-" + tab.id.split("-")[1];
+          document.getElementById(contentId).classList.add("active");
+        });
+      });
+
+      connectButton.addEventListener("click", () => {
+        if (state.socket) {
+          disconnectFromServer();
+        } else {
+          const port = parseInt(portInput.value, 10) || 3055;
+          connectToServer(port);
+        }
+      });
+
+      // Send operation progress update to server
+      function sendProgressUpdateToServer(progressData) {
+        if (!state.connected || !state.socket) {
+          console.error("Cannot send progress update: socket not connected");
+          return;
+        }
+
+        const requestId = state.activeRequestId || progressData.commandId;
+        state.socket.send(
+          JSON.stringify({
+            id: requestId,
+            type: "progress_update",
+            channel: state.channel,
+            message: {
+              id: requestId,
+              type: "progress_update",
+              data: progressData,
+            },
+          })
+        );
+      }
+
+      // Listen for messages from the plugin code
+      window.onmessage = (event) => {
+        const message = event.data.pluginMessage;
+        if (!message) return;
+
+        switch (message.type) {
+          case "auto-connect":
+            if (!state.socket) connectButton.click();
+            break;
+          case "command-result":
+            // Forward the result from plugin code back to WebSocket
+            sendSuccessResponse(message.id, message.result);
+            logRequestEnd(message.id, true, message.result);
+            break;
+          case "command-error":
+            // Forward the error from plugin code back to WebSocket
+            sendErrorResponse(message.id, message.error);
+            logRequestEnd(message.id, false, message.error);
+            break;
+          case "command_progress":
+            logRequestProgress(message.commandId || state.activeRequestId, message);
+            // Forward progress update to server
+            sendProgressUpdateToServer(message);
+            break;
+        }
+      };
+
+      setConnectionUI("disconnected");
+      updateStats();
+    </script>
+  </body>
+</html>

@@ -1,267 +1,100 @@
-# Talk to Figma MCP
+# Talk to Figma (lean fork)
 
-This project implements a Model Context Protocol (MCP) integration between AI agent (Cursor, Claude Code) and Figma, allowing AI agent to communicate with Figma for reading designs and modifying them programmatically.
+A local bridge that lets Claude Code read and write Figma files through the Plugin API, with no per-call limits.
 
-https://github.com/user-attachments/assets/129a14d2-ed73-470f-9a4c-2240b2a4885c
+**This is a personal tool.** I built it for my own workflow and I'm sharing it as-is. Fork it, gut it, and bend it to your own setup. I'm not running it as a project: there's no roadmap and no promise I'll answer issues or merge PRs.
 
-## Project Structure
+## Why it exists
 
-- `src/talk_to_figma_mcp/` - TypeScript MCP server for Figma integration
-- `src/cursor_mcp_plugin/` - Figma plugin for communicating with Cursor
-- `src/socket.ts` - WebSocket server that facilitates communication between the MCP server and Figma plugin
+Figma's official MCP server meters tool calls. On a Starter plan or a View/Collab seat, that's a handful of calls a month, and writing to the canvas counts. One real design session uses it all up.
 
-## How to use
+Anything that edits a Figma file goes through the Plugin API anyway. This fork runs that API inside a plugin on your own machine and lets Claude send it code, so Figma's servers never meter anything.
 
-1. Install Bun if you haven't already:
+## How it works
+
+```
+Claude Code ←stdio→ MCP server ←WebSocket→ relay (:3055) ←WebSocket→ Figma plugin → canvas
+```
+
+- **MCP server** (`src/talk_to_figma_mcp/`): the tools Claude sees.
+- **Relay** (`src/socket.ts`): a plain message pipe on port 3055, with channels.
+- **Plugin** (`src/cursor_mcp_plugin/`): runs commands inside Figma. Plain `code.js` + `ui.html`, no build step.
+
+## Tools
+
+Deliberately few:
+
+| Tool                   | Does                                                                                                                                                           |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `join_channel`         | Connects to the plugin's channel (shown in the plugin window)                                                                                                  |
+| `execute_code`         | Runs any Plugin API code as an async function body, with `figma` and `h` in scope. Returns `{ result, logs, error }`. Large results are truncated and flagged. |
+| `get_document_info`    | Pages and top-level structure                                                                                                                                  |
+| `get_selection`        | What's selected right now                                                                                                                                      |
+| `get_node_info`        | Details for one or more nodes                                                                                                                                  |
+| `export_node_as_image` | PNG/JPG/SVG/PDF export, so Claude can check its own work                                                                                                       |
+
+Everything else (creating, moving, styling, text) is `execute_code`. The old one-tool-per-property design took hundreds of round trips per screen and filled Claude's context with tool schemas.
+
+### The `h` helpers
+
+`code.js` defines a small helper library that every `execute_code` call can use: font loading, text editing, chunked text scans, exports and node info. The `execute_code` tool description lists every helper with its signature, and that's how Claude learns they exist. To add your own, put them in `h` and add them to that description.
+
+## The plugin window
+
+The plugin includes a live log of every request between Claude and Figma: command, status and timing, with totals for requests, successes, errors, pending and average time. You can filter it and show only errors. Watching it is the easiest way to tell whether something is stuck in Claude, the relay or Figma.
+
+## Setup
+
+Needs [Bun](https://bun.sh), the **Figma desktop app** (development plugins only run there) and Claude Code.
 
 ```bash
-curl -fsSL https://bun.sh/install | bash
+git clone <your fork> talk-to-figma
+cd talk-to-figma
+bun install
+bun socket          # leave this running
 ```
 
-2. Run setup, this will also install MCP in your Cursor's active project
+Register the server with Claude Code (use the absolute path):
 
 ```bash
-bun setup
+claude mcp add TalkToFigma -- bun run /absolute/path/to/talk-to-figma/src/talk_to_figma_mcp/server.ts
 ```
 
-3. Start the Websocket server
+In Figma desktop: **Plugins → Development → Import plugin from manifest** → `src/cursor_mcp_plugin/manifest.json`. Run it, then tell Claude to join the channel the plugin shows (the plugin has a "copy join prompt" button).
+
+### Windows + WSL
+
+If Claude Code runs in WSL and Figma runs on Windows:
+
+- `src/socket.ts` must listen on `hostname: "0.0.0.0"`, so Windows can reach the relay.
+- Windows Figma can't load a plugin from a WSL path reliably, so copy the plugin folder to the Windows side and import the manifest from there. To keep the copy in sync while developing:
 
 ```bash
-bun socket
+SRC=~/path/to/talk-to-figma/src/cursor_mcp_plugin
+DST=/mnt/c/Users/<you>/figma-plugins/cursor_mcp_plugin
+while inotifywait -qq -r -e close_write,create,delete "$SRC"; do
+  rsync -a --delete "$SRC/" "$DST/" && echo "synced $(date +%T)"
+done
 ```
 
-4. **NEW** Install Figma plugin from [Figma community page](https://www.figma.com/community/plugin/1485687494525374295/cursor-talk-to-figma-mcp-plugin) or [install locally](#figma-plugin)
+Turn on **Plugins → Development → Hot reload plugin** and every save reloads it.
 
-## Quick Video Tutorial
+## Developing on it
 
-[Video Link](https://www.linkedin.com/posts/sonnylazuardi_just-wanted-to-share-my-latest-experiment-activity-7307821553654657024-yrh8)
+- Figma reads a dev plugin's files fresh on every run, so the loop is just save → (sync) → reload.
+- **Plugins → Development → Open console** gives you DevTools for both the sandbox and the UI.
+- Reloading the plugin drops its socket, so it has to rejoin the channel. The MCP server side stays connected.
+- Don't change the `id` in `manifest.json`, or Figma treats the plugin as new.
 
-## Design Automation Example
+## A word on `execute_code`
 
-**Bulk text content replacement**
+It runs whatever code it's given, inside whichever file the plugin is open in, with your permissions. That's the point, and it's also the risk. Keep the plugin open only in files you're happy for Claude to edit, and use version history.
 
-Thanks to [@dusskapark](https://github.com/dusskapark) for contributing the bulk text replacement feature. Here is the [demo video](https://www.youtube.com/watch?v=j05gGT3xfCs).
+## Credits
 
-**Instance Override Propagation**
-Another contribution from [@dusskapark](https://github.com/dusskapark)
-Propagate component instance overrides from a source instance to multiple target instances with a single command. This feature dramatically reduces repetitive design work when working with component instances that need similar customizations. Check out our [demo video](https://youtu.be/uvuT8LByroI).
-
-## Manual Setup and Installation
-
-### MCP Server: Integration with Cursor
-
-Add the server to your Cursor MCP configuration in `~/.cursor/mcp.json`:
-
-```json
-{
-  "mcpServers": {
-    "TalkToFigma": {
-      "command": "bunx",
-      "args": ["cursor-talk-to-figma-mcp@latest"]
-    }
-  }
-}
-```
-
-### WebSocket Server
-
-Start the WebSocket server:
-
-```bash
-bun socket
-```
-
-### Figma Plugin
-
-1. In Figma, go to Plugins > Development > New Plugin
-2. Choose "Link existing plugin"
-3. Select the `src/cursor_mcp_plugin/manifest.json` file
-4. The plugin should now be available in your Figma development plugins
-
-## Windows + WSL Guide
-
-1. Install bun via powershell
-
-```bash
-powershell -c "irm bun.sh/install.ps1|iex"
-```
-
-2. Uncomment the hostname `0.0.0.0` in `src/socket.ts`
-
-```typescript
-// uncomment this to allow connections in windows wsl
-hostname: "0.0.0.0",
-```
-
-3. Start the websocket
-
-```bash
-bun socket
-```
-
-## Usage
-
-1. Start the WebSocket server
-2. Install the MCP server in Cursor
-3. Open Figma and run the Cursor MCP Plugin
-4. Connect the plugin to the WebSocket server by joining a channel using `join_channel`
-5. Use Cursor to communicate with Figma using the MCP tools
-
-## Local Development Setup
-
-To develop, update your mcp config to direct to your local directory.
-
-```json
-{
-  "mcpServers": {
-    "TalkToFigma": {
-      "command": "bun",
-      "args": ["/path-to-repo/src/talk_to_figma_mcp/server.ts"]
-    }
-  }
-}
-```
-
-## MCP Tools
-
-The MCP server provides the following tools for interacting with Figma:
-
-### Document & Selection
-
-- `get_document_info` - Get information about the current Figma document
-- `get_selection` - Get information about the current selection
-- `read_my_design` - Get detailed node information about the current selection without parameters
-- `get_node_info` - Get detailed information about a specific node
-- `get_nodes_info` - Get detailed information about multiple nodes by providing an array of node IDs
-- `set_focus` - Set focus on a specific node by selecting it and scrolling viewport to it
-- `set_selections` - Set selection to multiple nodes and scroll viewport to show them
-
-### Annotations
-
-- `get_annotations` - Get all annotations in the current document or specific node
-- `set_annotation` - Create or update an annotation with markdown support
-- `set_multiple_annotations` - Batch create/update multiple annotations efficiently
-- `scan_nodes_by_types` - Scan for nodes with specific types (useful for finding annotation targets)
-
-### Prototyping & Connections
-
-- `get_reactions` - Get all prototype reactions from nodes with visual highlight animation
-- `set_default_connector` - Set a copied FigJam connector as the default connector style for creating connections (must be set before creating connections)
-- `create_connections` - Create FigJam connector lines between nodes, based on prototype flows or custom mapping
-
-### Creating Elements
-
-- `create_rectangle` - Create a new rectangle with position, size, and optional name
-- `create_frame` - Create a new frame with position, size, and optional name
-- `create_section` - Create a section to group related content on the canvas
-- `create_text` - Create a new text node with customizable font properties
-
-### Modifying text content
-
-- `scan_text_nodes` - Scan text nodes with intelligent chunking for large designs
-- `set_text_content` - Set the text content of a single text node
-- `set_multiple_text_contents` - Batch update multiple text nodes efficiently
-
-### Auto Layout & Spacing
-
-- `set_layout_mode` - Set the layout mode and wrap behavior of a frame (NONE, HORIZONTAL, VERTICAL)
-- `set_padding` - Set padding values for an auto-layout frame (top, right, bottom, left)
-- `set_axis_align` - Set primary and counter axis alignment for auto-layout frames
-- `set_layout_sizing` - Set horizontal and vertical sizing modes for auto-layout frames (FIXED, HUG, FILL)
-- `set_item_spacing` - Set distance between children in an auto-layout frame
-
-### Styling
-
-- `set_fill_color` - Set the fill color of a node (RGBA)
-- `set_stroke_color` - Set the stroke color and weight of a node
-- `set_corner_radius` - Set the corner radius of a node with optional per-corner control
-- `set_image_fill` - Fill a node with an image from a local file path, URL, or base64 data (FILL, FIT, CROP, or TILE)
-
-### Layout & Organization
-
-- `move_node` - Move a node to a new position
-- `resize_node` - Resize a node with new dimensions
-- `delete_node` - Delete a node
-- `delete_multiple_nodes` - Delete multiple nodes at once efficiently
-- `clone_node` - Create a copy of an existing node with optional position offset
-- `rename_node` - Rename a node
-- `set_parent` - Move a node into a new parent (section, frame or group), preserving its absolute position by default
-
-### Components & Styles
-
-- `get_styles` - Get information about local styles
-- `get_local_components` - Get information about local components
-- `create_component_instance` - Create an instance of a component
-- `get_instance_overrides` - Extract override properties from a selected component instance
-- `set_instance_overrides` - Apply extracted overrides to target instances
-
-### Export & Advanced
-
-- `export_node_as_image` - Export a node as an image (PNG, JPG, SVG, or PDF) - limited support on image currently returning base64 as text
-
-### Connection Management
-
-- `join_channel` - Join a specific channel to communicate with Figma
-
-### MCP Prompts
-
-The MCP server includes several helper prompts to guide you through complex design tasks:
-
-- `design_strategy` - Best practices for working with Figma designs
-- `read_design_strategy` - Best practices for reading Figma designs
-- `text_replacement_strategy` - Systematic approach for replacing text in Figma designs
-- `annotation_conversion_strategy` - Strategy for converting manual annotations to Figma's native annotations
-- `swap_overrides_instances` - Strategy for transferring overrides between component instances in Figma
-- `reaction_to_connector_strategy` - Strategy for converting Figma prototype reactions to connector lines using the output of 'get_reactions', and guiding the use 'create_connections' in sequence
-
-## Development
-
-### Building the Figma Plugin
-
-1. Navigate to the Figma plugin directory:
-
-   ```
-   cd src/cursor_mcp_plugin
-   ```
-
-2. Edit code.js and ui.html
-
-## Best Practices
-
-When working with the Figma MCP:
-
-1. Always join a channel before sending commands
-2. Get document overview using `get_document_info` first
-3. Check current selection with `get_selection` before modifications
-4. Use appropriate creation tools based on needs:
-   - `create_frame` for containers
-   - `create_rectangle` for basic shapes
-   - `create_text` for text elements
-5. Verify changes using `get_node_info`
-6. Use component instances when possible for consistency
-7. Handle errors appropriately as all commands can throw exceptions
-8. For large designs:
-   - Use chunking parameters in `scan_text_nodes`
-   - Monitor progress through WebSocket updates
-   - Implement appropriate error handling
-9. For text operations:
-   - Use batch operations when possible
-   - Consider structural relationships
-   - Verify changes with targeted exports
-10. For converting legacy annotations:
-    - Scan text nodes to identify numbered markers and descriptions
-    - Use `scan_nodes_by_types` to find UI elements that annotations refer to
-    - Match markers with their target elements using path, name, or proximity
-    - Categorize annotations appropriately with `get_annotations`
-    - Create native annotations with `set_multiple_annotations` in batches
-    - Verify all annotations are properly linked to their targets
-    - Delete legacy annotation nodes after successful conversion
-11. Visualize prototype noodles as FigJam connectors:
-
-- Use `get_reactions` to extract prototype flows,
-- set a default connector with `set_default_connector`,
-- and generate connector lines with `create_connections` for clear visual flow mapping.
+- [cursor-talk-to-figma-mcp](https://github.com/grab/cursor-talk-to-figma-mcp) by Sonny Lazuardi / Grab: the original server, relay and plugin.
+- [claude-talk-to-figma-mcp](https://github.com/arinspunk/claude-talk-to-figma-mcp) by Xúlio Zé, and [figma-mcp-lightweight](https://github.com/halilc4/figma-mcp-lightweight): the Claude adaptation and the single `execute_code` idea.
 
 ## License
 
-MIT
+MIT, inherited from upstream. Keep the original copyright notice alongside your own.
