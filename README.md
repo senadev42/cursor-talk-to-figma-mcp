@@ -1,103 +1,100 @@
-# Talk to Figma MCP
+# Talk to Figma (lean fork)
 
-An MCP server that lets Claude Code read and edit Figma designs through a Figma plugin.
+A local bridge that lets Claude Code read and write Figma files through the Plugin API, with no per-call limits.
+
+**This is a personal tool.** I built it for my own workflow and I'm sharing it as-is. Fork it, gut it, and bend it to your own setup. I'm not running it as a project: there's no roadmap and no promise I'll answer issues or merge PRs.
+
+## Why it exists
+
+Figma's official MCP server meters tool calls. On a Starter plan or a View/Collab seat, that's a handful of calls a month, and writing to the canvas counts. One real design session uses it all up.
+
+Anything that edits a Figma file goes through the Plugin API anyway. This fork runs that API inside a plugin on your own machine and lets Claude send it code, so Figma's servers never meter anything.
+
+## How it works
 
 ```
-Claude Code ←(stdio)→ MCP server ←(WebSocket)→ relay ←(WebSocket)→ Figma plugin
+Claude Code ←stdio→ MCP server ←WebSocket→ relay (:3055) ←WebSocket→ Figma plugin → canvas
 ```
 
-- `src/talk_to_figma_mcp/server.ts` - MCP server (run from source by Bun, no build step)
-- `src/socket.ts` - WebSocket relay that routes messages between server and plugin by channel
-- `src/figma_plugin/` - Figma plugin that executes commands and shows a live request log
+- **MCP server** (`src/talk_to_figma_mcp/`): the tools Claude sees.
+- **Relay** (`src/socket.ts`): a plain message pipe on port 3055, with channels.
+- **Plugin** (`src/cursor_mcp_plugin/`): runs commands inside Figma. Plain `code.js` + `ui.html`, no build step.
+
+## Tools
+
+Deliberately few:
+
+| Tool                   | Does                                                                                                                                                           |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `join_channel`         | Connects to the plugin's channel (shown in the plugin window)                                                                                                  |
+| `execute_code`         | Runs any Plugin API code as an async function body, with `figma` and `h` in scope. Returns `{ result, logs, error }`. Large results are truncated and flagged. |
+| `get_document_info`    | Pages and top-level structure                                                                                                                                  |
+| `get_selection`        | What's selected right now                                                                                                                                      |
+| `get_node_info`        | Details for one or more nodes                                                                                                                                  |
+| `export_node_as_image` | PNG/JPG/SVG/PDF export, so Claude can check its own work                                                                                                       |
+
+Everything else (creating, moving, styling, text) is `execute_code`. The old one-tool-per-property design took hundreds of round trips per screen and filled Claude's context with tool schemas.
+
+### The `h` helpers
+
+`code.js` defines a small helper library that every `execute_code` call can use: font loading, text editing, chunked text scans, exports and node info. The `execute_code` tool description lists every helper with its signature, and that's how Claude learns they exist. To add your own, put them in `h` and add them to that description.
+
+## The plugin window
+
+The plugin includes a live log of every request between Claude and Figma: command, status and timing, with totals for requests, successes, errors, pending and average time. You can filter it and show only errors. Watching it is the easiest way to tell whether something is stuck in Claude, the relay or Figma.
 
 ## Setup
 
-1. Install [Bun](https://bun.sh) and run `bun install`.
-2. Start the relay: `bun socket` (port 3055).
-3. In Figma: Plugins → Development → Import plugin from manifest → `src/figma_plugin/manifest.json`. Run it and click **Connect**.
-4. Open Claude Code in this repo. `.mcp.json` registers the server. Ask Claude to `join_channel` with the channel name shown in the plugin.
-
-To use it from another project:
+Needs [Bun](https://bun.sh), the **Figma desktop app** (development plugins only run there) and Claude Code.
 
 ```bash
-claude mcp add TalkToFigma -- bun /path-to-repo/src/talk_to_figma_mcp/server.ts
+git clone <your fork> talk-to-figma
+cd talk-to-figma
+bun install
+bun socket          # leave this running
 ```
 
-Run `bun run typecheck` to type-check the server and relay.
+Register the server with Claude Code (use the absolute path):
+
+```bash
+claude mcp add TalkToFigma -- bun run /absolute/path/to/talk-to-figma/src/talk_to_figma_mcp/server.ts
+```
+
+In Figma desktop: **Plugins → Development → Import plugin from manifest** → `src/cursor_mcp_plugin/manifest.json`. Run it, then tell Claude to join the channel the plugin shows (the plugin has a "copy join prompt" button).
 
 ### Windows + WSL
 
-Install Bun on Windows (`powershell -c "irm bun.sh/install.ps1|iex"`), uncomment `hostname: "0.0.0.0"` in `src/socket.ts`, then run `bun socket`.
+If Claude Code runs in WSL and Figma runs on Windows:
 
-## MCP Tools
-
-The server is deliberately small. Almost everything goes through `execute_code`, which runs Plugin API JavaScript with a helper library in scope.
-
-| Tool | What it does |
-|---|---|
-| `join_channel` | Join the channel shown in the plugin (required first) |
-| `execute_code` | Run JS as an async function body with `figma`, `h` and `console` in scope. Returns `{ result, logs, error?, truncated?, originalLength? }`. 120s timeout, reset by `h.progress` |
-| `get_document_info` | Current page, its top-level children, and the list of pages |
-| `get_selection` | Selected nodes as summaries |
-| `get_node_info` | Detailed info (hex colours, text, style, bounds, children) for one or more node IDs, with optional `depth` |
-| `export_node_as_image` | PNG/JPG as an image, SVG as markup |
-| `set_image_fill` | Fill a node with an image from a local path, URL, or base64 (the server reads files/URLs, which the plugin sandbox can't) |
-
-### `execute_code` results
-
-- `result`: the return value as JSON. Live Figma nodes are converted to `{id, name, type, x, y, width, height, children}` (children is a count).
-- `logs`: everything passed to `console.log/info/warn/error`, plus helper warnings (e.g. a font fallback).
-- `error`: `{type, message, stack}` if the code threw. `logs` up to that point are kept.
-- Results over 20,000 characters are cut: `truncated: true`, `originalLength`, and `result` holds the first 20,000 characters of the JSON text.
-
-### Helpers (`h`)
-
-Defined in `src/figma_plugin/code.js`. The `execute_code` tool description is generated from the `// h.name(...)` doc comments there, so new helpers (e.g. in the `// === builder runtime ===` section) show up for Claude automatically after a restart.
-
-| Helper | Returns / does |
-|---|---|
-| `h.sleep(ms)` | Promise; h.sleep(0) yields so Figma can repaint during long loops |
-| `h.progress(percent, message)` | reports progress to the plugin log and server; resets the server's inactivity timer |
-| `h.page()` | the current page, loaded (dynamic-page mode needs loadAsync before reading children) |
-| `h.node(idOrNode)` | node; throws "Node not found" for a bad id; passes nodes through unchanged |
-| `h.nodes(ids)` | nodes in the same order; throws on the first missing id |
-| `h.summary(node)` | {id, name, type, x, y, width, height, children} (children is a count) — what execute_code returns for raw nodes |
-| `h.info(idOrNode, {depth})` | REST-style JSON (hex colours, text style, bounding box); children below `depth` become a childCount (default: unlimited) |
-| `h.append(node, parent?)` | node; appends to parent (id or node) or the current page; errors if the parent can't hold children |
-| `h.setParent(node, parent, {index, x, y})` | node; reparents keeping its on-canvas position unless x/y given; refuses to create a cycle |
-| `h.remove(idsOrNodes)` | [{id, ok, error?}]; deletes each node, recording failures instead of stopping |
-| `h.find(root?, types)` | [summary] of descendants of root (default: current page) whose type is in `types`, e.g. ["FRAME","TEXT"] |
-| `h.color(c)` | {r, g, b, a} in 0-1 from "#rgb", "#rrggbb", "#rrggbbaa" or {r, g, b, a?} |
-| `h.solid(c)` | SOLID paint for fills/strokes from any h.color input (alpha becomes paint opacity) |
-| `h.hex(color)` | "#rrggbb", or "#rrggbbaa" when alpha < 1, from {r, g, b, a?} |
-| `h.fontStyle(weight)` | Inter-style name for a numeric weight (400 -> "Regular", 700 -> "Bold") |
-| `h.loadFonts(x)` | FontName[]; loads every font used by a text node, a container's text descendants, a FontName, or an array of any of these (handles mixed fonts) |
-| `h.setText(node, str, {fallback})` | node; loads the node's fonts first, switching to `fallback` (default Inter Regular) if one is unavailable |
-| `h.setTexts([{nodeId, text}])` | [{nodeId, ok, error?}]; batch h.setText that keeps going past failures |
-| `h.text(str, {x, y, size, weight, style, family, color, name, parent})` | new TEXT node (font loaded; default Inter Regular 14, black) |
-| `h.scanText(root?, {chunk})` | [{id, name, characters, fontFamily, fontStyle, fontSize, x, y, width, height, path, depth}] for visible text under root (default: page); yields every `chunk` nodes (default 200) |
-| `h.b64encode(bytes)` | base64 string (the sandbox has no btoa) |
-| `h.b64decode(str)` | Uint8Array; accepts a data: URI prefix (the sandbox has no atob) |
-| `h.export(idOrNode, {format, scale})` | {base64, mimeType, bytes}; format PNG|JPG|SVG|PDF (default PNG); scale applies to PNG/JPG (default 1) |
-| `h.exportPng(idOrNode, {scale})` | base64 PNG string |
-| `h.imageFill(node, base64, {scaleMode})` | {imageHash, width, height}; replaces the node's fills with an image (PNG/JPG/GIF/WEBP, max 4096px); scaleMode FILL|FIT|CROP|TILE |
-| `h.components()` | [{id, name, key, page}] for local components on every page (loads each page) |
-| `h.instance(idOrKey, {x, y, parent})` | new INSTANCE; a local COMPONENT id (contains ":") or a published library component key |
-| `h.copyOverrides(sourceInstance, targetInstances)` | [{id, applied, error?}]; swaps each target to the source's main component and copies its overrides |
-| `h.styles()` | {colors, texts, effects, grids} local styles with id, name, key (+ paint / font info) |
-| `h.annotations(root?)` | {nodes: [{id, name, annotations}], categories}; annotated nodes under root (default: page) |
-| `h.reactions(idsOrNodes)` | [{id, name, type, path, reactions}] for those nodes and descendants with prototype reactions (CHANGE_TO excluded) |
-
-## Testing
-
-With the relay running and the plugin connected in a Figma design file:
+- `src/socket.ts` must listen on `hostname: "0.0.0.0"`, so Windows can reach the relay.
+- Windows Figma can't load a plugin from a WSL path reliably, so copy the plugin folder to the Windows side and import the manifest from there. To keep the copy in sync while developing:
 
 ```bash
-bun run test <channel>
+SRC=~/path/to/talk-to-figma/src/cursor_mcp_plugin
+DST=/mnt/c/Users/<you>/figma-plugins/cursor_mcp_plugin
+while inotifywait -qq -r -e close_write,create,delete "$SRC"; do
+  rsync -a --delete "$SRC/" "$DST/" && echo "synced $(date +%T)"
+done
 ```
 
-This sends `execute_code` requests through the relay the same way the server does. It checks: returning the page name, creating and deleting a rectangle, editing text after `h.loadFonts`, a PNG export, a deliberate error, and truncation of an oversized result. It cleans up the nodes it creates.
+Turn on **Plugins → Development → Hot reload plugin** and every save reloads it.
+
+## Developing on it
+
+- Figma reads a dev plugin's files fresh on every run, so the loop is just save → (sync) → reload.
+- **Plugins → Development → Open console** gives you DevTools for both the sandbox and the UI.
+- Reloading the plugin drops its socket, so it has to rejoin the channel. The MCP server side stays connected.
+- Don't change the `id` in `manifest.json`, or Figma treats the plugin as new.
+
+## A word on `execute_code`
+
+It runs whatever code it's given, inside whichever file the plugin is open in, with your permissions. That's the point, and it's also the risk. Keep the plugin open only in files you're happy for Claude to edit, and use version history.
+
+## Credits
+
+- [cursor-talk-to-figma-mcp](https://github.com/grab/cursor-talk-to-figma-mcp) by Sonny Lazuardi / Grab: the original server, relay and plugin.
+- [claude-talk-to-figma-mcp](https://github.com/arinspunk/claude-talk-to-figma-mcp) by Xúlio Zé, and [figma-mcp-lightweight](https://github.com/halilc4/figma-mcp-lightweight): the Claude adaptation and the single `execute_code` idea.
 
 ## License
 
-MIT
+MIT, inherited from upstream. Keep the original copyright notice alongside your own.
