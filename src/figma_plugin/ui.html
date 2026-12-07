@@ -644,24 +644,28 @@
         clearInterval(entry.timer);
         const ms = Date.now() - entry.startedAt;
 
-        // execute_code reports user-code failures as a normal result
+        // execute_code reports user-code failures as a normal result: { result, logs, error? }
         let failed = !ok;
         let errorText = ok ? null : String(payload);
         let resultText = null;
+        let logs = null;
         if (ok && entry.command === "execute_code" && payload && typeof payload === "object") {
-          if (payload.success === false && payload.error) {
+          logs = Array.isArray(payload.logs) && payload.logs.length ? payload.logs.join("\n") : null;
+          if (payload.error) {
             failed = true;
             errorText = `${payload.error.type}: ${payload.error.message}` +
               (payload.error.stack ? `\n\n${payload.error.stack}` : "");
-          } else if (typeof payload.result === "string") {
-            try {
-              resultText = JSON.stringify(JSON.parse(payload.result), null, 2);
-            } catch (e) {
-              resultText = payload.result;
-            }
+          } else {
+            resultText =
+              (payload.truncated ? `// truncated: ${formatBytes(payload.originalLength)} total\n` : "") +
+              (typeof payload.result === "string" && payload.truncated ? payload.result : stringify(payload.result));
           }
         }
         if (ok && !failed && resultText === null) resultText = stringify(payload);
+        if (logs) {
+          entry.dom.resultBox.appendChild(labelWithCopy("logs", () => logs));
+          entry.dom.resultBox.appendChild(el("pre", "", truncate(logs)));
+        }
 
         entry.status = failed ? "error" : "ok";
         entry.dom.root.classList.remove("pending");

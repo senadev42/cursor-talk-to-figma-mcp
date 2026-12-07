@@ -13,7 +13,7 @@ Claude Code ←(stdio)→ MCP server ←(WebSocket)→ relay ←(WebSocket)→ F
 ## Setup
 
 1. Install [Bun](https://bun.sh) and run `bun install`.
-2. Start the relay: `bun socket` (port 3055, override with `PORT`).
+2. Start the relay: `bun socket` (port 3055).
 3. In Figma: Plugins → Development → Import plugin from manifest → `src/figma_plugin/manifest.json`. Run it and click **Connect**.
 4. Open Claude Code in this repo. `.mcp.json` registers the server. Ask Claude to `join_channel` with the channel name shown in the plugin.
 
@@ -31,96 +31,72 @@ Install Bun on Windows (`powershell -c "irm bun.sh/install.ps1|iex"`), uncomment
 
 ## MCP Tools
 
-The MCP server provides the following tools for interacting with Figma:
+The server is deliberately small. Almost everything goes through `execute_code`, which runs Plugin API JavaScript with a helper library in scope.
 
-### Document & Selection
+| Tool | What it does |
+|---|---|
+| `join_channel` | Join the channel shown in the plugin (required first) |
+| `execute_code` | Run JS as an async function body with `figma`, `h` and `console` in scope. Returns `{ result, logs, error?, truncated?, originalLength? }`. 120s timeout, reset by `h.progress` |
+| `get_document_info` | Current page, its top-level children, and the list of pages |
+| `get_selection` | Selected nodes as summaries |
+| `get_node_info` | Detailed info (hex colours, text, style, bounds, children) for one or more node IDs, with optional `depth` |
+| `export_node_as_image` | PNG/JPG as an image, SVG as markup |
+| `set_image_fill` | Fill a node with an image from a local path, URL, or base64 (the server reads files/URLs, which the plugin sandbox can't) |
 
-- `get_document_info` - Get information about the current Figma document
-- `get_selection` - Get information about the current selection
-- `read_my_design` - Get detailed node information about the current selection without parameters
-- `get_node_info` - Get detailed information about a specific node
-- `get_nodes_info` - Get detailed information about multiple nodes by providing an array of node IDs
-- `set_focus` - Set focus on a specific node by selecting it and scrolling viewport to it
-- `set_selections` - Set selection to multiple nodes and scroll viewport to show them
+### `execute_code` results
 
-### Annotations
+- `result`: the return value as JSON. Live Figma nodes are converted to `{id, name, type, x, y, width, height, children}` (children is a count).
+- `logs`: everything passed to `console.log/info/warn/error`, plus helper warnings (e.g. a font fallback).
+- `error`: `{type, message, stack}` if the code threw. `logs` up to that point are kept.
+- Results over 20,000 characters are cut: `truncated: true`, `originalLength`, and `result` holds the first 20,000 characters of the JSON text.
 
-- `get_annotations` - Get all annotations in the current document or specific node
-- `set_annotation` - Create or update an annotation with markdown support
-- `set_multiple_annotations` - Batch create/update multiple annotations efficiently
-- `scan_nodes_by_types` - Scan for nodes with specific types (useful for finding annotation targets)
+### Helpers (`h`)
 
-### Prototyping & Connections
+Defined in `src/figma_plugin/code.js`. The `execute_code` tool description is generated from the `// h.name(...)` doc comments there, so new helpers (e.g. in the `// === builder runtime ===` section) show up for Claude automatically after a restart.
 
-- `get_reactions` - Get all prototype reactions from nodes with visual highlight animation
-- `set_default_connector` - Set a copied FigJam connector as the default connector style for creating connections (must be set before creating connections)
-- `create_connections` - Create FigJam connector lines between nodes, based on prototype flows or custom mapping
+| Helper | Returns / does |
+|---|---|
+| `h.sleep(ms)` | Promise; h.sleep(0) yields so Figma can repaint during long loops |
+| `h.progress(percent, message)` | reports progress to the plugin log and server; resets the server's inactivity timer |
+| `h.page()` | the current page, loaded (dynamic-page mode needs loadAsync before reading children) |
+| `h.node(idOrNode)` | node; throws "Node not found" for a bad id; passes nodes through unchanged |
+| `h.nodes(ids)` | nodes in the same order; throws on the first missing id |
+| `h.summary(node)` | {id, name, type, x, y, width, height, children} (children is a count) — what execute_code returns for raw nodes |
+| `h.info(idOrNode, {depth})` | REST-style JSON (hex colours, text style, bounding box); children below `depth` become a childCount (default: unlimited) |
+| `h.append(node, parent?)` | node; appends to parent (id or node) or the current page; errors if the parent can't hold children |
+| `h.setParent(node, parent, {index, x, y})` | node; reparents keeping its on-canvas position unless x/y given; refuses to create a cycle |
+| `h.remove(idsOrNodes)` | [{id, ok, error?}]; deletes each node, recording failures instead of stopping |
+| `h.find(root?, types)` | [summary] of descendants of root (default: current page) whose type is in `types`, e.g. ["FRAME","TEXT"] |
+| `h.color(c)` | {r, g, b, a} in 0-1 from "#rgb", "#rrggbb", "#rrggbbaa" or {r, g, b, a?} |
+| `h.solid(c)` | SOLID paint for fills/strokes from any h.color input (alpha becomes paint opacity) |
+| `h.hex(color)` | "#rrggbb", or "#rrggbbaa" when alpha < 1, from {r, g, b, a?} |
+| `h.fontStyle(weight)` | Inter-style name for a numeric weight (400 -> "Regular", 700 -> "Bold") |
+| `h.loadFonts(x)` | FontName[]; loads every font used by a text node, a container's text descendants, a FontName, or an array of any of these (handles mixed fonts) |
+| `h.setText(node, str, {fallback})` | node; loads the node's fonts first, switching to `fallback` (default Inter Regular) if one is unavailable |
+| `h.setTexts([{nodeId, text}])` | [{nodeId, ok, error?}]; batch h.setText that keeps going past failures |
+| `h.text(str, {x, y, size, weight, style, family, color, name, parent})` | new TEXT node (font loaded; default Inter Regular 14, black) |
+| `h.scanText(root?, {chunk})` | [{id, name, characters, fontFamily, fontStyle, fontSize, x, y, width, height, path, depth}] for visible text under root (default: page); yields every `chunk` nodes (default 200) |
+| `h.b64encode(bytes)` | base64 string (the sandbox has no btoa) |
+| `h.b64decode(str)` | Uint8Array; accepts a data: URI prefix (the sandbox has no atob) |
+| `h.export(idOrNode, {format, scale})` | {base64, mimeType, bytes}; format PNG|JPG|SVG|PDF (default PNG); scale applies to PNG/JPG (default 1) |
+| `h.exportPng(idOrNode, {scale})` | base64 PNG string |
+| `h.imageFill(node, base64, {scaleMode})` | {imageHash, width, height}; replaces the node's fills with an image (PNG/JPG/GIF/WEBP, max 4096px); scaleMode FILL|FIT|CROP|TILE |
+| `h.components()` | [{id, name, key, page}] for local components on every page (loads each page) |
+| `h.instance(idOrKey, {x, y, parent})` | new INSTANCE; a local COMPONENT id (contains ":") or a published library component key |
+| `h.copyOverrides(sourceInstance, targetInstances)` | [{id, applied, error?}]; swaps each target to the source's main component and copies its overrides |
+| `h.styles()` | {colors, texts, effects, grids} local styles with id, name, key (+ paint / font info) |
+| `h.annotations(root?)` | {nodes: [{id, name, annotations}], categories}; annotated nodes under root (default: page) |
+| `h.reactions(idsOrNodes)` | [{id, name, type, path, reactions}] for those nodes and descendants with prototype reactions (CHANGE_TO excluded) |
 
-### Creating Elements
+## Testing
 
-- `create_rectangle` - Create a new rectangle with position, size, and optional name
-- `create_frame` - Create a new frame with position, size, and optional name
-- `create_section` - Create a section to group related content on the canvas
-- `create_text` - Create a new text node with customizable font properties
+With the relay running and the plugin connected in a Figma design file:
 
-### Modifying text content
+```bash
+bun run test <channel>
+```
 
-- `scan_text_nodes` - Scan text nodes with intelligent chunking for large designs
-- `set_text_content` - Set the text content of a single text node
-- `set_multiple_text_contents` - Batch update multiple text nodes efficiently
-
-### Auto Layout & Spacing
-
-- `set_layout_mode` - Set the layout mode and wrap behavior of a frame (NONE, HORIZONTAL, VERTICAL)
-- `set_padding` - Set padding values for an auto-layout frame (top, right, bottom, left)
-- `set_axis_align` - Set primary and counter axis alignment for auto-layout frames
-- `set_layout_sizing` - Set horizontal and vertical sizing modes for auto-layout frames (FIXED, HUG, FILL)
-- `set_item_spacing` - Set distance between children in an auto-layout frame
-
-### Styling
-
-- `set_fill_color` - Set the fill color of a node (RGBA)
-- `set_stroke_color` - Set the stroke color and weight of a node
-- `set_corner_radius` - Set the corner radius of a node with optional per-corner control
-- `set_image_fill` - Fill a node with an image from a local file path, URL, or base64 data (FILL, FIT, CROP, or TILE)
-
-### Layout & Organization
-
-- `move_node` - Move a node to a new position
-- `resize_node` - Resize a node with new dimensions
-- `delete_node` - Delete a node
-- `delete_multiple_nodes` - Delete multiple nodes at once efficiently
-- `clone_node` - Create a copy of an existing node with optional position offset
-- `rename_node` - Rename a node
-- `set_parent` - Move a node into a new parent (section, frame or group), preserving its absolute position by default
-
-### Components & Styles
-
-- `get_styles` - Get information about local styles
-- `get_local_components` - Get information about local components
-- `create_component_instance` - Create an instance of a component
-- `get_instance_overrides` - Extract override properties from a selected component instance
-- `set_instance_overrides` - Apply extracted overrides to target instances
-
-### Export & Advanced
-
-- `export_node_as_image` - Export a node as an image (PNG, JPG, SVG, or PDF) - limited support on image currently returning base64 as text
-- `execute_code` - Run arbitrary Figma Plugin API JavaScript in the plugin (top-level `await`/`return`, JSON result, 120s timeout) - useful for building a whole screen in one call
-
-### Connection Management
-
-- `join_channel` - Join a specific channel to communicate with Figma
-
-### MCP Prompts
-
-The MCP server includes several helper prompts to guide you through complex design tasks:
-
-- `design_strategy` - Best practices for working with Figma designs
-- `read_design_strategy` - Best practices for reading Figma designs
-- `text_replacement_strategy` - Systematic approach for replacing text in Figma designs
-- `annotation_conversion_strategy` - Strategy for converting manual annotations to Figma's native annotations
-- `swap_overrides_instances` - Strategy for transferring overrides between component instances in Figma
-- `reaction_to_connector_strategy` - Strategy for converting Figma prototype reactions to connector lines using the output of 'get_reactions', and guiding the use 'create_connections' in sequence
+This sends `execute_code` requests through the relay the same way the server does. It checks: returning the page name, creating and deleting a rectangle, editing text after `h.loadFonts`, a PNG export, a deliberate error, and truncation of an oversized result. It cleans up the nodes it creates.
 
 ## License
 

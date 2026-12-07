@@ -6,7 +6,8 @@
   "scripts": {
     "start": "bun src/talk_to_figma_mcp/server.ts",
     "socket": "bun src/socket.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "bun scripts/test-execute-code.ts"
   },
   "devDependencies": {
     "@types/bun": "latest",
