@@ -3,4 +3,4 @@ node_modules/
 docs/
 data/
 sync-plugin.sh
-FIGMA_WORKFLOW.md
+FIGMA_WORKFLOW*.md

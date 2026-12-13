@@ -648,8 +648,8 @@ h.reactions = async (ids) => {
 
 // === builder runtime ===
 // Layout helpers (frames, stacks, spacing, etc.) go here. Attach them to `h`
-// and give each a one-line doc comment, then add the signature to the
-// execute_code tool description in src/talk_to_figma_mcp/server.ts.
+// and give each a `// h.name(args) -> returns` comment; server.ts picks it up
+// into the execute_code tool description on restart.
 
 // === end builder runtime ===
 
